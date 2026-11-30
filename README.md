@@ -22,7 +22,9 @@
 - キャプションに改行を入れたいときは、全体を `"` で囲みます。
 
 ## 使うSecrets（コードには書きません）
-- `IG_TOKEN`：Meta のアプリ画面「Instagramログイン」で作ったトークン
+- `IG_TOKEN`：Meta のアプリ画面で作ったトークン
+  - `IG…` で始まる → graph.instagram.com、`EA…` で始まる → graph.facebook.com で投稿します（自動で切りかえ）
+  - Secrets に入れるときは、トークンをコピーしてから `pbpaste | gh secret set IG_TOKEN --repo akoolsnsproject-beep/insta-bot` を打つと確実です
 - `IG_USER_ID`：Instagram のユーザーID（空なら自動で調べます）
 
 ## 注意
