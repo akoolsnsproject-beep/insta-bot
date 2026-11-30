@@ -3,7 +3,8 @@
 使うもの（GitHub の Secrets から受け取ります。コードには書きません）
   IG_TOKEN   : Meta のアプリ画面で作ったトークン
                IGAA… で始まる → graph.instagram.com で投稿
-               EAA…  で始まる → graph.facebook.com で投稿（統合ログイン・Facebookログインのトークン）
+               EA…   で始まる → graph.facebook.com で投稿（統合ログイン・Facebookログインのトークン）
+               うまくいかないときは、もう一方の入り口でも自動で試します
   IG_USER_ID : Instagram のユーザーID（空なら、トークンから自動で調べます）
 
 DRY_RUN=1 のときは、投稿せずに「何を投稿するか」だけ表示します。
@@ -53,24 +54,31 @@ def call(method, path, params, quiet=False):
 
 
 def find_account(token, user_id):
-    """投稿するアカウントの ID と名前を調べます。"""
-    # Instagram の形のトークン（統合ログインの EAA でも使えることがあります）
-    me = call("GET", "me", {"fields": "user_id,username", "access_token": token}, quiet=True)
-    if me and me.get("user_id"):
-        return (user_id or str(me["user_id"])), me.get("username", "?")
-    if user_id:
-        # ここで断られたら、その理由をそのまま表示して止まります
-        info = call("GET", user_id, {"fields": "username", "access_token": token})
-        return user_id, info.get("username", "?")
-    if API == FB_API:
-        # Facebook ページにつながった Instagram アカウントを探す
-        pages = call("GET", "me/accounts",
-                     {"fields": "instagram_business_account{id,username}", "access_token": token},
-                     quiet=True) or {}
-        for page in pages.get("data", []):
-            ig = page.get("instagram_business_account")
-            if ig:
-                return ig["id"], ig.get("username", "?")
+    """投稿するアカウントの ID と名前を調べます。
+    最初に選んだ入り口でだめなら、もう一方の入り口（instagram / facebook）でも試します。"""
+    global API
+    first = API
+    for host in [first] + [h for h in (IG_API, FB_API) if h != first]:
+        API = host
+        me = call("GET", "me", {"fields": "user_id,username", "access_token": token}, quiet=True)
+        if me and me.get("user_id"):
+            return (user_id or str(me["user_id"])), me.get("username", "?")
+        if user_id:
+            info = call("GET", user_id, {"fields": "username", "access_token": token}, quiet=True)
+            if info and info.get("username"):
+                return user_id, info["username"]
+        if host == FB_API:
+            # Facebook ページにつながった Instagram アカウントを探す
+            pages = call("GET", "me/accounts",
+                         {"fields": "instagram_business_account{id,username}", "access_token": token},
+                         quiet=True) or {}
+            for page in pages.get("data", []):
+                ig = page.get("instagram_business_account")
+                if ig:
+                    return ig["id"], ig.get("username", "?")
+    # どちらでもだめだったときは、断られた理由を表示して止まる
+    API = first
+    call("GET", "me", {"fields": "id", "access_token": token})
     sys.exit("エラー：トークンから Instagram のアカウントが見つかりませんでした。"
              "IG_USER_ID を Secrets に入れるか、トークンを作り直してください。")
 
@@ -105,16 +113,12 @@ def main():
         if extra:
             sys.exit(f"エラー：IG_TOKEN に余分な文字（空白や見えない記号など）が {len(extra)} 個まざっています。"
                      "入れ直してください。")
-        if token.startswith("EAA"):
-            API = FB_API
-            print("Facebook の形のトークン（EAA…）なので、graph.facebook.com で投稿します")
-        else:
-            print("Instagram の形のトークンなので、graph.instagram.com で投稿します")
+        API = IG_API if token.startswith("IG") else FB_API
 
-    # お試しモードでトークンがあるときは、トークンが使えるかだけ確かめる（投稿はしない）
-    if dry_run and token:
+    # トークンがあるときは、使えるかと投稿先のアカウントを先に確かめる
+    if token:
         user_id, username = find_account(token, user_id)
-        print(f"トークンは使えます（@{username} のアカウントです）")
+        print(f"トークンは使えます（@{username} のアカウント・{API.split('/')[2]} で投稿します）")
 
     rows = find_today_rows(date_text)
     if not rows:
@@ -135,10 +139,6 @@ def main():
         if dry_run:
             print("（お試しモードなので、投稿はしていません）")
             continue
-
-        if not user_id:
-            user_id, username = find_account(token, user_id)
-            print(f"投稿するアカウント：@{username}")
 
         # 1. 投稿の下書き（コンテナ）を作る
         container = call("POST", f"{user_id}/media",
