@@ -1,7 +1,9 @@
 """schedule.csv から「今日（日本時間）」の分を探して、Instagram に投稿します。
 
 使うもの（GitHub の Secrets から受け取ります。コードには書きません）
-  IG_TOKEN   : Meta のアプリ画面「Instagramログイン」で作ったトークン
+  IG_TOKEN   : Meta のアプリ画面で作ったトークン
+               IGAA… で始まる → graph.instagram.com で投稿
+               EAA…  で始まる → graph.facebook.com で投稿（統合ログイン・Facebookログインのトークン）
   IG_USER_ID : Instagram のユーザーID（空なら、トークンから自動で調べます）
 
 DRY_RUN=1 のときは、投稿せずに「何を投稿するか」だけ表示します。
@@ -20,13 +22,16 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-API = "https://graph.instagram.com/v23.0"
+IG_API = "https://graph.instagram.com/v23.0"
+FB_API = "https://graph.facebook.com/v23.0"
+API = IG_API  # トークンの種類を見て main() で切りかえます
 HERE = Path(__file__).resolve().parent
 JST = timezone(timedelta(hours=9))
 
 
-def call(method, path, params):
-    """Instagram の API を呼びます。トークンは画面（ログ）に出しません。"""
+def call(method, path, params, quiet=False):
+    """Instagram の API を呼びます。トークンは画面（ログ）に出しません。
+    quiet=True のときは、断られても止まらずに None を返します。"""
     data = urllib.parse.urlencode(params).encode()
     url = f"{API}/{path}"
     if method == "GET":
@@ -37,12 +42,36 @@ def call(method, path, params):
         with urllib.request.urlopen(req, timeout=60) as res:
             return json.load(res)
     except urllib.error.HTTPError as e:
+        if quiet:
+            return None
         body = e.read().decode(errors="replace")
         try:
             message = json.loads(body).get("error", {}).get("message", body)
         except ValueError:
             message = body
         sys.exit(f"エラー：Instagram から断られました（{e.code}）：{message}")
+
+
+def find_account(token, user_id):
+    """投稿するアカウントの ID と名前を調べます。"""
+    if user_id:
+        info = call("GET", user_id, {"fields": "username", "access_token": token}, quiet=True) or {}
+        return user_id, info.get("username", "?")
+    # Instagram の形のトークン（統合ログインの EAA でも使えることがあります）
+    me = call("GET", "me", {"fields": "user_id,username", "access_token": token}, quiet=True)
+    if me and me.get("user_id"):
+        return str(me["user_id"]), me.get("username", "?")
+    if API == FB_API:
+        # Facebook ページにつながった Instagram アカウントを探す
+        pages = call("GET", "me/accounts",
+                     {"fields": "instagram_business_account{id,username}", "access_token": token},
+                     quiet=True) or {}
+        for page in pages.get("data", []):
+            ig = page.get("instagram_business_account")
+            if ig:
+                return ig["id"], ig.get("username", "?")
+    sys.exit("エラー：トークンから Instagram のアカウントが見つかりませんでした。"
+             "IG_USER_ID を Secrets に入れるか、トークンを作り直してください。")
 
 
 def find_today_rows(date_text):
@@ -69,19 +98,22 @@ def main():
     user_id = os.environ.get("IG_USER_ID", "").strip()
 
     # トークンの形をざっと確かめる（中身は表示しない）
+    global API
     if token:
         extra = [c for c in token if not (c.isascii() and (c.isalnum() or c in "-_."))]
         if extra:
             sys.exit(f"エラー：IG_TOKEN に余分な文字（空白や見えない記号など）が {len(extra)} 個まざっています。"
                      "入れ直してください。")
-        if not token.startswith("IG"):
-            print(f"注意：IG_TOKEN が「IG」で始まっていません（{len(token)}文字）。"
-                  "Instagramログインのトークンか確かめてください。")
+        if token.startswith("EAA"):
+            API = FB_API
+            print("Facebook の形のトークン（EAA…）なので、graph.facebook.com で投稿します")
+        else:
+            print("Instagram の形のトークンなので、graph.instagram.com で投稿します")
 
     # お試しモードでトークンがあるときは、トークンが使えるかだけ確かめる（投稿はしない）
     if dry_run and token:
-        me = call("GET", "me", {"fields": "user_id,username", "access_token": token})
-        print(f"トークンは使えます（@{me.get('username')} のアカウントです）")
+        user_id, username = find_account(token, user_id)
+        print(f"トークンは使えます（@{username} のアカウントです）")
 
     rows = find_today_rows(date_text)
     if not rows:
@@ -104,9 +136,8 @@ def main():
             continue
 
         if not user_id:
-            me = call("GET", "me", {"fields": "user_id,username", "access_token": token})
-            user_id = str(me.get("user_id") or me.get("id"))
-            print(f"IG_USER_ID が空なので、トークンから調べました（@{me.get('username')}）")
+            user_id, username = find_account(token, user_id)
+            print(f"投稿するアカウント：@{username}")
 
         # 1. 投稿の下書き（コンテナ）を作る
         container = call("POST", f"{user_id}/media",
