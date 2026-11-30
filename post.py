@@ -68,6 +68,16 @@ def main():
     token = os.environ.get("IG_TOKEN", "").strip()
     user_id = os.environ.get("IG_USER_ID", "").strip()
 
+    # トークンの形をざっと確かめる（中身は表示しない）
+    if token:
+        extra = [c for c in token if not (c.isascii() and (c.isalnum() or c in "-_."))]
+        if extra:
+            sys.exit(f"エラー：IG_TOKEN に余分な文字（空白や見えない記号など）が {len(extra)} 個まざっています。"
+                     "入れ直してください。")
+        if not token.startswith("IG"):
+            print(f"注意：IG_TOKEN が「IG」で始まっていません（{len(token)}文字）。"
+                  "Instagramログインのトークンか確かめてください。")
+
     # お試しモードでトークンがあるときは、トークンが使えるかだけ確かめる（投稿はしない）
     if dry_run and token:
         me = call("GET", "me", {"fields": "user_id,username", "access_token": token})
