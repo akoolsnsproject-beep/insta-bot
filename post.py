@@ -54,13 +54,14 @@ def call(method, path, params, quiet=False):
 
 def find_account(token, user_id):
     """投稿するアカウントの ID と名前を調べます。"""
-    if user_id:
-        info = call("GET", user_id, {"fields": "username", "access_token": token}, quiet=True) or {}
-        return user_id, info.get("username", "?")
     # Instagram の形のトークン（統合ログインの EAA でも使えることがあります）
     me = call("GET", "me", {"fields": "user_id,username", "access_token": token}, quiet=True)
     if me and me.get("user_id"):
-        return str(me["user_id"]), me.get("username", "?")
+        return (user_id or str(me["user_id"])), me.get("username", "?")
+    if user_id:
+        # ここで断られたら、その理由をそのまま表示して止まります
+        info = call("GET", user_id, {"fields": "username", "access_token": token})
+        return user_id, info.get("username", "?")
     if API == FB_API:
         # Facebook ページにつながった Instagram アカウントを探す
         pages = call("GET", "me/accounts",
