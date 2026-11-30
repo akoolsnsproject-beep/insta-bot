@@ -1,0 +1,38 @@
+name: Instagram 毎日投稿
+
+on:
+  schedule:
+    # 毎日 夜7時（日本時間）＝ 10:00（世界標準時）
+    # ※GitHub が混んでいると、数分〜数十分おくれることがあります
+    - cron: "0 10 * * *"
+  workflow_dispatch:  # 手で動かして試すとき用
+    inputs:
+      dry_run:
+        description: "お試しモード（投稿しない）"
+        type: boolean
+        default: true
+      post_date:
+        description: "使う日付（例 2026-12-02）。空なら今日"
+        required: false
+        default: ""
+
+# 同じ投稿が2回動かないようにする
+concurrency:
+  group: instagram-post
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 今日の分を投稿する
+        env:
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+          POST_DATE: ${{ inputs.post_date }}
+        run: python3 post.py
