@@ -65,13 +65,18 @@ def main():
     dry_run = os.environ.get("DRY_RUN", "") in ("1", "true", "yes")
     print(f"今日の日付（日本時間）：{date_text}")
 
+    token = os.environ.get("IG_TOKEN", "").strip()
+    user_id = os.environ.get("IG_USER_ID", "").strip()
+
+    # お試しモードでトークンがあるときは、トークンが使えるかだけ確かめる（投稿はしない）
+    if dry_run and token:
+        me = call("GET", "me", {"fields": "user_id,username", "access_token": token})
+        print(f"トークンは使えます（@{me.get('username')} のアカウントです）")
+
     rows = find_today_rows(date_text)
     if not rows:
         print("schedule.csv に今日の分はありません。今日はお休みです。")
         return
-
-    token = os.environ.get("IG_TOKEN", "").strip()
-    user_id = os.environ.get("IG_USER_ID", "").strip()
     if not dry_run and not token:
         sys.exit("エラー：IG_TOKEN がありません。GitHub の Secrets に入れてください。")
 
